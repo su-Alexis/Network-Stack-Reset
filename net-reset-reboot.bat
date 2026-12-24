@@ -425,8 +425,9 @@ if "%FAILS%"=="0" (
     echo   All %STEPNUM% steps completed without errors.
 ) else (
     echo   %STEPNUM% steps run, %FAILS% reported an error - check the log.
-    echo   Some errors are normal here, e.g. renewing a lease before the
-    echo   reboot has re-armed the Winsock catalog.
+    echo   Some errors are normal here. The two TCP/IP resets often report one:
+    echo   Windows refuses a single entry and resets the rest. Renewing a lease
+    echo   can fail too, until the reboot has re-armed the Winsock catalog.
 )
 echo   Log: %LOG%
 echo ===============================================================
@@ -440,7 +441,7 @@ if "%RC%"=="3" (
     echo   SOME STATIC SETTINGS WERE NOT PUT BACK. The log names them. After
     echo   the reboot, run:  net-reset-reboot.bat /restore
 )
-if "%RC%"=="0" if not "%HAS_STATIC_IP%%HAS_STATIC_DNS%"=="00" echo   Your static settings were put back. /verify checks they stuck.
+if "%RC%%DRYRUN%"=="00" if not "%HAS_STATIC_IP%%HAS_STATIC_DNS%"=="00" echo   Your static settings were put back. /verify checks they stuck.
 echo.
 echo   Once it is back up, run:  net-reset-reboot.bat /verify
 echo   That re-runs the checks above and appends them to the same log,
@@ -743,7 +744,7 @@ exit /b 0
 rem  :capture_dns - list adapters with hand-set DNS as  name|servers|guid,
 rem  one line for IPv4 and one for IPv6. The restore goes by the guid.
 :capture_dns
-powershell -NoProfile -Command "Get-NetAdapter | ForEach-Object { foreach ($v in 'Tcpip', 'Tcpip6') { $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $v + '\Parameters\Interfaces\' + $_.InterfaceGuid; $ns = [string](Get-ItemProperty -Path $p -Name NameServer -ErrorAction SilentlyContinue).NameServer; $ns = (@($ns -split '[,\s]+' | Where-Object { $_ }) -join ','); if ($ns) { $_.Name + '|' + $ns + '|' + $_.InterfaceGuid } } }" > "%DNSBAK%" 2>nul
+powershell -NoProfile -Command "Get-NetAdapter | ForEach-Object { foreach ($v in 'Tcpip', 'Tcpip6') { $p = 'HKLM:\SYSTEM\CurrentControlSet\Services\' + $v + '\Parameters\Interfaces\' + $_.InterfaceGuid; $ns = [string](Get-ItemProperty -Path $p -Name NameServer -ErrorAction SilentlyContinue).NameServer; $ns = (@($ns -split '[,\s\0]+' | Where-Object { $_ }) -join ','); if ($ns) { $_.Name + '|' + $ns + '|' + $_.InterfaceGuid } } }" > "%DNSBAK%" 2>nul
 exit /b 0
 
 rem  :show_dns - print the static DNS servers as they stand right now
@@ -798,7 +799,7 @@ rem  vague failure. Now each is tried on its own, the log names the ones that
 rem  fail, and the dns-static file stays so /restore can try again. By guid
 rem  where the line has one: a name with an accent in it does not survive
 rem  the trip through a cmd redirect. Older files have only the name.
-powershell -NoProfile -Command "$ad = @(Get-NetAdapter); $bad = @(); foreach ($line in Get-Content -LiteralPath $env:DNSBAK) { $a, $s, $g = $line -split '\|'; try { $n = $ad | Where-Object { ($g -and $_.InterfaceGuid -eq $g) -or (-not $g -and $_.Name -eq $a) } | Select-Object -First 1; if (-not $n) { throw 'adapter not present' }; Set-DnsClientServerAddress -InterfaceIndex $n.ifIndex -ServerAddresses ($s -split ',') -ErrorAction Stop; '    ok: ' + $n.Name + ' -> ' + $s } catch { $bad += $a; '    FAILED: ' + $a + ' - ' + $_.Exception.Message.Split([char]10)[0] } }; if ($bad.Count) { '    could not restore: ' + ($bad -join ', '); exit 1 }" >>"%LOG%" 2>&1
+powershell -NoProfile -Command "$ad = @(Get-NetAdapter); $bad = @(); foreach ($line in Get-Content -LiteralPath $env:DNSBAK) { $a, $s, $g = $line -split '\|'; try { $n = $ad | Where-Object { ($g -and $_.InterfaceGuid -eq $g) -or (-not $g -and $_.Name -eq $a) } | Select-Object -First 1; if (-not $n) { throw 'adapter not present' }; Set-DnsClientServerAddress -InterfaceIndex $n.ifIndex -ServerAddresses @($s -split '[,\0]+' | Where-Object { $_ }) -ErrorAction Stop; '    ok: ' + $n.Name + ' -> ' + $s } catch { $bad += $a; '    FAILED: ' + $a + ' - ' + $_.Exception.Message.Split([char]10)[0] } }; if ($bad.Count) { '    could not restore: ' + ($bad -join ', '); exit 1 }" >>"%LOG%" 2>&1
 if errorlevel 1 (
     set /a FAILS+=1
     set "RC=3"
@@ -826,9 +827,10 @@ if "%DRYRUN%"=="1" (
     exit /b 0
 )
 %CMD% >>"%LOG%" 2>&1
-if errorlevel 1 (
+set "STEPRC=!errorlevel!"
+if not "!STEPRC!"=="0" (
     set /a FAILS+=1
-    echo      [FAIL] exit code !errorlevel!
+    echo      [FAIL] exit code !STEPRC!
     >>"%LOG%" echo     result: FAILED
 ) else (
     echo      [ ok ]
