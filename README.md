@@ -89,7 +89,7 @@ With `/firewall` the firewall reset slots in as step 12 and the rest shift down.
 A routing-table flush (`route -f`) is deliberately **not** included: it drops the
 default gateway immediately, and a reboot rebuilds the routes anyway.
 
-## Static IP addresses and routes survive
+## Static IP addresses and routes are put back
 
 `netsh int ip reset` puts every adapter on DHCP. A PC with an address set by hand
 comes back from the reboot with a different one, or with no network at all.
@@ -102,6 +102,11 @@ could not be read in the first place, the screen says so, and `/y` stops.
 
 `/verify` checks them again after the reboot. If something is missing, `/restore`
 puts it back from the saved file.
+
+**Not tested on Windows 11: whether a static IP is still there after the reboot.** On
+Windows Server 2022 and 2025 the settings came back after a real reset and survived
+switching the adapter off and on, but those test machines could not reboot. If you use
+a static IP, write it down first and run `/verify` afterwards.
 
 The WinHTTP proxy is not put back, because clearing it is one of the steps. The old
 setting is written to the log.
